@@ -2,8 +2,8 @@ name: 林之紘 每日求職更新
 
 on:
   schedule:
-    # 每天 02:00 UTC = 台北時間 10:00
-    - cron: '0 2 * * *'
+    # 每三天 02:00 UTC = 台北時間 10:00（每月 1、4、7、10...日）
+    - cron: '0 2 */3 * *'
   workflow_dispatch:  # 允許手動觸發
 
 jobs:
@@ -13,10 +13,10 @@ jobs:
 
     steps:
       - name: Checkout 程式碼
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.2.2
 
       - name: 設定 Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v5.6.0
         with:
           python-version: '3.11'
           cache: 'pip'

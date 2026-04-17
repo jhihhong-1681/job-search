@@ -15,8 +15,17 @@ sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 # GitHub Actions 執行：從環境變數讀取（在 GitHub Secrets 設定）
 DISCORD_WEBHOOK  = os.environ.get("DISCORD_WEBHOOK",
     "https://discord.com/api/webhooks/1494594412834062380/vkmFB6S0LV5qVBnUa-l9BP2iRDIjkpVejd12mWaqYJKiIrmJokbY5nlpZkC4hHKTjBF-")
-SPREADSHEET_ID   = os.environ.get("SPREADSHEET_ID", "")      # Google Sheet ID（建立後填入）
-GSHEET_CREDS_JSON = os.environ.get("GSHEET_CREDENTIALS", "") # GitHub Secret 的 JSON 字串
+SPREADSHEET_ID   = os.environ.get("SPREADSHEET_ID", "1-jYn4cXTSuNbRrRoDmFWVCLf1rBrpp_1_ZiQRYRJZeY")
+
+# 本機：直接讀取憑證檔案；GitHub Actions：從環境變數讀取
+_LOCAL_CREDS = r"C:\Users\abc\Desktop\Claude Code\job-research-493607-55307546c4d3.json"
+if os.environ.get("GSHEET_CREDENTIALS"):
+    GSHEET_CREDS_JSON = os.environ.get("GSHEET_CREDENTIALS")
+elif os.path.exists(_LOCAL_CREDS):
+    with open(_LOCAL_CREDS, encoding="utf-8") as _f:
+        GSHEET_CREDS_JSON = _f.read()
+else:
+    GSHEET_CREDS_JSON = ""
 
 SALARY_MIN    = 42000
 SCORE_MIN     = 70
@@ -125,33 +134,37 @@ def search_104():
             print(f"  104 [{kw}] 錯誤: {e}")
     return jobs
 
-# ── Yourator / CakeResume 直接搜尋連結 ────────────────────────────────────────
+# ── Yourator 直接搜尋連結 ────────────────────────────────────────────────────
 def search_yourator():
     jobs = []
     for kw in SEARCH_KEYWORDS[:5]:
         enc = requests.utils.quote(kw)
         url = f"https://www.yourator.co/jobs?term={enc}&location%5B%5D=%E5%8F%B0%E5%8C%97%E5%B8%82"
         jobs.append({
-            "platform": "Yourator", "company": "（點連結進搜尋結果）",
-            "title": f"搜尋：{kw}", "salary": "≥42,000", "salary_min": SALARY_MIN,
+            "platform": "Yourator", "company": "點連結手動瀏覽",
+            "title": f"搜尋：{kw}", "salary": "請手動篩選", "salary_min": SALARY_MIN,
             "url": url, "posted_date": datetime.now().strftime("%Y-%m-%d"),
             "location": "台北市", "score": 75,
-            "details": "Yourator 直接搜尋連結｜請手動篩選薪資", "status": "待確認",
+            "details": "Yourator 直接搜尋連結｜API 不開放，請點連結手動查看", "status": "待確認",
         })
     return jobs
 
+# ── CakeResume 說明 ──────────────────────────────────────────────────────────
+# CakeResume 職缺為 JavaScript 動態渲染，無法程式化抓取
+# 提供直接篩選連結供手動查看
 def search_cakeresume():
     jobs = []
-    for kw in SEARCH_KEYWORDS[:5]:
+    keywords_cake = ["社群行銷", "數位行銷", "內容企劃", "財經編輯", "品牌行銷"]
+    for kw in keywords_cake:
         enc = requests.utils.quote(kw)
         url = (f"https://www.cakeresume.com/jobs?q={enc}"
                f"&location=Taipei+City&salary_type=monthly&salary_min=42000")
         jobs.append({
-            "platform": "CakeResume", "company": "（點連結進搜尋結果）",
-            "title": f"搜尋：{kw}", "salary": "≥42,000", "salary_min": SALARY_MIN,
+            "platform": "CakeResume", "company": "點連結手動瀏覽",
+            "title": f"搜尋：{kw}", "salary": "請手動篩選≥42,000", "salary_min": SALARY_MIN,
             "url": url, "posted_date": datetime.now().strftime("%Y-%m-%d"),
             "location": "台北市", "score": 75,
-            "details": "CakeResume 直接搜尋連結｜請手動篩選薪資", "status": "待確認",
+            "details": "CakeResume 職缺為動態載入，無法自動抓取｜請點連結手動篩選薪資≥42,000", "status": "待確認",
         })
     return jobs
 
@@ -195,7 +208,7 @@ def update_google_sheet(jobs):
         headers = ["平台","公司名稱","職位名稱","薪資範圍","職缺連結",
                    "刊登日期","地點","適配度","評分說明","投遞狀態","備注","最後更新"]
         ws.clear()
-        ws.update("A1", [headers])
+        ws.update(values=[headers], range_name="A1")
 
         # 格式化標題（粗體 + 背景色）
         ws.format("A1:L1", {
@@ -212,12 +225,14 @@ def update_google_sheet(jobs):
             prev = existing.get(key, {})
             sc = job["score"]
             sc_label = ("★★★ " if sc >= 85 else "★★ " if sc >= 70 else "★ ") + f"{sc}分"
+            # 超連結格式：=HYPERLINK("url","點擊查看")
+            link_formula = f'=HYPERLINK("{job["url"]}","點擊查看")' if job["url"] else ""
             rows.append([
                 job["platform"],
                 job["company"],
                 job["title"],
                 job["salary"],
-                job["url"],
+                link_formula,
                 job["posted_date"],
                 job["location"],
                 sc_label,
@@ -228,7 +243,7 @@ def update_google_sheet(jobs):
             ])
 
         if rows:
-            ws.update(f"A2:L{len(rows)+1}", rows)
+            ws.update(values=rows, range_name=f"A2:L{len(rows)+1}", value_input_option="USER_ENTERED")
 
         # 凍結首列
         sh.batch_update({"requests": [{"updateSheetProperties": {
