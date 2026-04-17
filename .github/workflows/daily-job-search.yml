@@ -1,0 +1,32 @@
+name: 林之紘 每日求職更新
+
+on:
+  schedule:
+    # 每天 02:00 UTC = 台北時間 10:00
+    - cron: '0 2 * * *'
+  workflow_dispatch:  # 允許手動觸發
+
+jobs:
+  job-search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout 程式碼
+        uses: actions/checkout@v4
+
+      - name: 設定 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt
+
+      - name: 執行求職搜尋
+        env:
+          DISCORD_WEBHOOK:    ${{ secrets.DISCORD_WEBHOOK }}
+          SPREADSHEET_ID:     ${{ secrets.SPREADSHEET_ID }}
+          GSHEET_CREDENTIALS: ${{ secrets.GSHEET_CREDENTIALS }}
+        run: python job_search.py

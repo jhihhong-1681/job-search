@@ -1,0 +1,6 @@
+林之紘_求職追蹤表.xlsx
+__pycache__/
+*.pyc
+*.pyo
+.env
+credentials*.json
