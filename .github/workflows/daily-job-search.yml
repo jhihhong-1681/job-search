@@ -24,6 +24,9 @@ jobs:
       - name: 安裝套件
         run: pip install -r requirements.txt
 
+      - name: 安裝 Playwright Chromium
+        run: python -m playwright install chromium --with-deps
+
       - name: 執行求職搜尋
         env:
           DISCORD_WEBHOOK:    ${{ secrets.DISCORD_WEBHOOK }}
