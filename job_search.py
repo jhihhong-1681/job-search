@@ -1,7 +1,8 @@
 """
-林之紘 求職自動化腳本 v4
+林之紘 求職自動化腳本 v5
 - 104：API 直接抓取
-- Yourator / CakeResume：Playwright 瀏覽器抓取（真實職缺）
+- Yourator：Playwright 瀏覽器抓取
+- LinkedIn：Guest API 抓取（不需登入）
 - Google Sheets 同步 + Discord Webhook 推送
 """
 
@@ -29,7 +30,10 @@ SCORE_MIN   = 70
 
 KEYWORDS_104 = ["社群行銷","數位行銷","內容企劃","金融研究","財經編輯","品牌行銷","社群經營"]
 KEYWORDS_YOU = ["社群行銷","數位行銷","內容企劃","品牌行銷","財經"]
-KEYWORDS_CAKE= ["社群行銷","數位行銷","內容企劃","品牌行銷","財經編輯"]
+KEYWORDS_LI  = [
+    "social media marketing", "digital marketing", "content marketing",
+    "brand marketing", "financial research", "content creator",
+]
 
 PROFILE = {
     "finance_kw": ["金融","證券","期貨","投資","理財","銀行","保險","基金","財經","finance"],
@@ -55,8 +59,9 @@ def calc_score(title, desc, salary_min):
           12 if any(k in text for k in PROFILE["content_kw"]) else 5
     total += lic; parts.append(f"證照{lic}/20")
 
-    c = sum(1 for k in ["媒體","編輯","社群","行銷","youtube","內容","企劃"] if k in text)
-    f = sum(1 for k in ["金融","研究","分析","財經"] if k in text)
+    c = sum(1 for k in ["媒體","編輯","社群","行銷","youtube","內容","企劃",
+                        "media","editor","social","marketing","content","brand","creator","digital"] if k in text)
+    f = sum(1 for k in ["金融","研究","分析","財經","finance","financial","research","analyst"] if k in text)
     exp = 23 if c >= 3 else 19 if (c >= 2 or f >= 2) else 14 if (c or f) else 8
     total += exp; parts.append(f"經驗{exp}/25")
 
@@ -145,11 +150,76 @@ def search_104():
             print(f"  104 [{kw}] 錯誤: {e}")
     return jobs
 
-# ── Playwright 瀏覽器抓取（Yourator + CakeResume）────────────────────────────
+# ── LinkedIn 搜尋（Guest API，不需登入）──────────────────────────────────────
+def search_linkedin():
+    jobs = []
+    seen = set()
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "zh-TW,zh;q=0.9,en-US;q=0.8",
+    }
+    for kw in KEYWORDS_LI:
+        try:
+            r = requests.get(
+                "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
+                headers=headers,
+                params={"keywords": kw, "location": "Taipei, Taiwan", "f_TPR": "r604800", "start": 0},
+                timeout=15,
+            )
+            if r.status_code != 200 or len(r.text) < 200:
+                time.sleep(1); continue
+
+            html = r.text
+            job_ids   = re.findall(r'data-entity-urn="[^"]*jobPosting:(\d+)"', html)
+            titles    = re.findall(r'class="base-search-card__title"[^>]*>\s*(.*?)\s*</h3>', html, re.DOTALL)
+            companies = re.findall(r'class="base-search-card__subtitle"[^>]*>.*?<a[^>]*>\s*(.*?)\s*</a>', html, re.DOTALL)
+            locations = re.findall(r'class="job-search-card__location"[^>]*>\s*(.*?)\s*</span>', html, re.DOTALL)
+            dates     = re.findall(r'<time[^>]*datetime="([^"]+)"', html)
+
+            print(f"  LinkedIn [{kw}] {len(job_ids)} 筆")
+
+            for i, jid in enumerate(job_ids):
+                if jid in seen: continue
+                seen.add(jid)
+
+                title   = re.sub(r'\s+', ' ', titles[i]).strip()   if i < len(titles)    else ""
+                company = re.sub(r'\s+', ' ', companies[i]).strip() if i < len(companies) else ""
+                loc     = re.sub(r'\s+', ' ', locations[i]).strip() if i < len(locations) else "台北市"
+                posted  = dates[i][:10] if i < len(dates) else datetime.now().strftime("%Y-%m-%d")
+                # 解碼 HTML entities
+                title   = title.replace("&amp;","&").replace("&#39;","'")
+                company = company.replace("&amp;","&").replace("&#39;","'")
+                job_url = f"https://www.linkedin.com/jobs/view/{jid}/"
+
+                if not title or len(title) < 3: continue
+
+                score, detail = calc_score(title, kw, SALARY_MIN)
+                if score >= SCORE_MIN:
+                    jobs.append({
+                        "platform":    "LinkedIn",
+                        "company":     company or "（見連結）",
+                        "title":       title,
+                        "salary":      "見職缺說明",
+                        "salary_min":  SALARY_MIN,
+                        "url":         job_url,
+                        "posted_date": posted,
+                        "location":    loc,
+                        "score":       score,
+                        "details":     detail,
+                        "status":      "待投遞",
+                    })
+            time.sleep(2)
+        except Exception as e:
+            print(f"  LinkedIn [{kw}] 錯誤: {e}")
+
+    return jobs
+
+
+# ── Playwright 瀏覽器抓取（Yourator）────────────────────────────────────────
 def _playwright_scrape():
-    """用 Playwright 抓 Yourator 和 CakeResume 的真實職缺"""
+    """用 Playwright 抓 Yourator 的真實職缺"""
     yourator_jobs = []
-    cake_jobs = []
 
     try:
         from playwright.sync_api import sync_playwright
@@ -176,7 +246,6 @@ def _playwright_scrape():
                 page.goto(url, wait_until="networkidle", timeout=25000)
                 page.wait_for_timeout(2000)
 
-                # 找所有職缺卡片連結
                 links = page.query_selector_all('a[href*="/companies/"][href*="/jobs/"]')
                 for link in links[:12]:
                     href = link.get_attribute("href") or ""
@@ -184,7 +253,6 @@ def _playwright_scrape():
                     seen_you.add(href)
                     full_url = f"https://www.yourator.co{href}" if href.startswith("/") else href
 
-                    # 取職位和公司名
                     try:
                         card = link.query_selector("xpath=ancestor::article") or \
                                link.query_selector("xpath=ancestor::li") or \
@@ -197,9 +265,14 @@ def _playwright_scrape():
                             lines = [l.strip() for l in card_text.split("\n") if l.strip()]
                             if len(lines) >= 2:
                                 company = lines[0][:50] if lines[0] != title else (lines[1][:50] if len(lines)>1 else "")
-                            # 找薪資
-                            sal_match = re.search(r"NT\$[\d,~\s]+|[\d]+,[\d]+\s*~|月薪[^\n]+", card_text)
-                            if sal_match: salary = sal_match.group(0).strip()[:30]
+                            # 薪資：只抓含「萬」或「K」的格式，避免誤抓年薪
+                            sal_match = re.search(
+                                r'NT\$\s*[\d,]+(?:\s*[~～]\s*[\d,]+)?\s*(?:/月|月薪)?|'
+                                r'[\d]+萬\s*[~～]\s*[\d]+萬|'
+                                r'[\d]+K\s*[~～]\s*[\d]+K',
+                                card_text, re.IGNORECASE)
+                            if sal_match:
+                                salary = sal_match.group(0).strip()[:30]
                     except:
                         title = href.split("/jobs/")[-1][:50]
                         company = href.split("/companies/")[1].split("/")[0][:40]
@@ -207,8 +280,11 @@ def _playwright_scrape():
 
                     if not title or len(title) < 2: continue
 
-                    sal_min = _parse_salary_str(salary) or SALARY_MIN
-                    if 0 < sal_min < SALARY_MIN: continue
+                    sal_min = _parse_salary_str(salary) if salary != "面議" else SALARY_MIN
+                    # 避免誤把年薪當月薪：超過 20 萬視為異常，設為面議
+                    if sal_min > 200000:
+                        salary = "面議"
+                        sal_min = SALARY_MIN
 
                     score, detail = calc_score(title, kw, sal_min)
                     if score >= SCORE_MIN:
@@ -229,70 +305,9 @@ def _playwright_scrape():
                 print(f"    Yourator [{kw}] 錯誤: {e}")
 
         print(f"  Yourator 取得 {len(yourator_jobs)} 筆")
-
-        # ── CakeResume ──────────────────────────────────────────────────────
-        print("  CakeResume 瀏覽器抓取...")
-        seen_cake = set()
-        for kw in KEYWORDS_CAKE:
-            try:
-                enc = requests.utils.quote(kw)
-                url = f"https://www.cakeresume.com/jobs?q={enc}&location=Taipei+City&salary_type=monthly&salary_min=42000"
-                page.goto(url, wait_until="networkidle", timeout=30000)
-                page.wait_for_timeout(3000)
-
-                # CakeResume 職缺連結格式
-                links = page.query_selector_all('a[href*="/jobs/"]')
-                for link in links[:15]:
-                    href = link.get_attribute("href") or ""
-                    if not href or "/jobs/" not in href: continue
-                    if href in seen_cake: continue
-                    if "cakeresume.com/jobs?" in href: continue  # 跳過搜尋頁
-                    seen_cake.add(href)
-                    full_url = f"https://www.cakeresume.com{href}" if href.startswith("/") else href
-
-                    try:
-                        card = link.query_selector("xpath=ancestor::article") or \
-                               link.query_selector("xpath=ancestor::div[contains(@class,'job')]")
-                        title = (link.inner_text() or "").strip()[:80]
-                        company = ""
-                        salary  = "面議"
-                        if card:
-                            card_text = card.inner_text()
-                            lines = [l.strip() for l in card_text.split("\n") if l.strip()]
-                            if len(lines) >= 2:
-                                company = lines[0][:50] if lines[0] != title else (lines[1][:50] if len(lines)>1 else "")
-                            sal_match = re.search(r"NT\$[\d,~\s]+|[\d,]+\s*~\s*[\d,]+|月薪[^\n]+", card_text)
-                            if sal_match: salary = sal_match.group(0).strip()[:30]
-                    except:
-                        title = href.split("/jobs/")[-1].replace("-"," ")[:50]
-                        company = ""
-                        salary  = "面議"
-
-                    if not title or len(title) < 2: continue
-
-                    sal_min = _parse_salary_str(salary) or SALARY_MIN
-                    score, detail = calc_score(title, kw, sal_min)
-                    if score >= SCORE_MIN:
-                        cake_jobs.append({
-                            "platform":    "CakeResume",
-                            "company":     company or "（見連結）",
-                            "title":       title,
-                            "salary":      salary,
-                            "salary_min":  sal_min,
-                            "url":         full_url,
-                            "posted_date": datetime.now().strftime("%Y-%m-%d"),
-                            "location":    "台北市",
-                            "score":       score,
-                            "details":     detail,
-                            "status":      "待投遞",
-                        })
-            except Exception as e:
-                print(f"    CakeResume [{kw}] 錯誤: {e}")
-
-        print(f"  CakeResume 取得 {len(cake_jobs)} 筆")
         browser.close()
 
-    return yourator_jobs, cake_jobs
+    return yourator_jobs
 
 # ── Google Sheets 更新 ─────────────────────────────────────────────────────────
 def update_google_sheet(jobs):
@@ -400,11 +415,11 @@ def send_discord(jobs, sheet_url, run_time):
     top5 = [j for j in jobs if j["platform"] == "104"][:5]
     count_104 = len([j for j in jobs if j["platform"] == "104"])
     count_you  = len([j for j in jobs if j["platform"] == "Yourator"])
-    count_cake = len([j for j in jobs if j["platform"] == "CakeResume"])
+    count_li   = len([j for j in jobs if j["platform"] == "LinkedIn"])
 
     lines = [
         f"**林之紘 求職更新** {run_time}",
-        f"104：{count_104}筆 ｜ Yourator：{count_you}筆 ｜ CakeResume：{count_cake}筆",
+        f"104：{count_104}筆 ｜ Yourator：{count_you}筆 ｜ LinkedIn：{count_li}筆",
         "",
         "**Top 5 推薦：**",
     ]
@@ -429,17 +444,18 @@ def send_discord(jobs, sheet_url, run_time):
 def main():
     run_time = datetime.now().strftime("%Y-%m-%d %H:%M")
     print("=" * 55)
-    print(f"  林之紘 求職自動搜尋 v4  {run_time}")
+    print(f"  林之紘 求職自動搜尋 v5  {run_time}")
     print("=" * 55)
 
     print("\n[1/3] 搜尋 104.com.tw...")
     jobs_104 = search_104()
     print(f"  => {len(jobs_104)} 個符合職缺")
 
-    print("\n[2/3] Yourator + CakeResume（瀏覽器抓取）...")
-    jobs_you, jobs_cake = _playwright_scrape()
+    print("\n[2/3] Yourator（瀏覽器抓取）+ LinkedIn（API）...")
+    jobs_you = _playwright_scrape()
+    jobs_li  = search_linkedin()
 
-    all_jobs = jobs_104 + jobs_you + jobs_cake
+    all_jobs = jobs_104 + jobs_you + jobs_li
 
     # 去重（platform + company + title）
     seen, unique = set(), []
@@ -449,7 +465,7 @@ def main():
             seen.add(k); unique.append(j)
     unique.sort(key=lambda x: x["score"], reverse=True)
 
-    print(f"\n合計 {len(unique)} 筆（104:{len(jobs_104)} / Yourator:{len(jobs_you)} / CakeResume:{len(jobs_cake)}）")
+    print(f"\n合計 {len(unique)} 筆（104:{len(jobs_104)} / Yourator:{len(jobs_you)} / LinkedIn:{len(jobs_li)}）")
     print("\nTop 5：")
     for i, j in enumerate(unique[:5], 1):
         print(f"  {i}. [{j['platform']}] {j['company']} — {j['title']} | {j['score']}分")
