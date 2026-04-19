@@ -25,15 +25,24 @@ elif os.path.exists(_LOCAL_CREDS):
 else:
     GSHEET_CREDS_JSON = ""
 
-SALARY_MIN  = 42000
-SCORE_MIN   = 70
+# ── 讀取 config.json（Bot 可動態修改此檔案）────────────────────────────────
+def _load_config():
+    config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+    if os.path.exists(config_path):
+        with open(config_path, encoding="utf-8") as f:
+            return json.load(f)
+    return {}
 
-KEYWORDS_104 = ["社群行銷","數位行銷","內容企劃","金融研究","財經編輯","品牌行銷","社群經營"]
-KEYWORDS_YOU = ["社群行銷","數位行銷","內容企劃","品牌行銷","財經"]
-KEYWORDS_LI  = [
+_cfg = _load_config()
+
+SALARY_MIN   = _cfg.get("salary_min", 42000)
+SCORE_MIN    = _cfg.get("score_min", 70)
+KEYWORDS_104 = _cfg.get("keywords_104", ["社群行銷","數位行銷","內容企劃","金融研究","財經編輯","品牌行銷","社群經營"])
+KEYWORDS_YOU = _cfg.get("keywords_yourator", ["社群行銷","數位行銷","內容企劃","品牌行銷","財經"])
+KEYWORDS_LI  = _cfg.get("keywords_linkedin", [
     "social media marketing", "digital marketing", "content marketing",
     "brand marketing", "financial research", "content creator",
-]
+])
 
 PROFILE = {
     "finance_kw": ["金融","證券","期貨","投資","理財","銀行","保險","基金","財經","finance"],

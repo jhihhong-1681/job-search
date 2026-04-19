@@ -3,5 +3,6 @@ openpyxl>=3.1.0
 gspread>=6.0.0
 google-auth>=2.27.0
 playwright>=1.40.0
-test 123
+discord.py>=2.3.0
+google-generativeai>=0.8.0
 
