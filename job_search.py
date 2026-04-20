@@ -340,18 +340,45 @@ def update_google_sheet(jobs):
         except gspread.exceptions.WorksheetNotFound:
             ws = sh.add_worksheet(title="職缺清單", rows=500, cols=12)
 
-        # 保留已填寫的投遞狀態和備注
+        # ── 讀取封存名單（永久不再顯示的職缺）──────────────────────────
+        EXCLUDED_STATUSES = {"不適合", "已投遞", "不感興趣"}
+        try:
+            ws_archive = sh.worksheet("封存")
+        except gspread.exceptions.WorksheetNotFound:
+            ws_archive = sh.add_worksheet(title="封存", rows=1000, cols=3)
+            ws_archive.update(values=[["職缺Key","封存原因","封存時間"]], range_name="A1")
+
+        try:
+            archive_keys = set(ws_archive.col_values(1)[1:])  # 跳過標題
+        except:
+            archive_keys = set()
+
+        # ── 讀取現有狀態，找出新增的「不適合/已投遞」──────────────────
         existing = {}
+        newly_excluded = []
         try:
             records = ws.get_all_records()
+            now_str_exc = datetime.now().strftime("%Y-%m-%d %H:%M")
             for rec in records:
                 key = f"{rec.get('平台','')}|{rec.get('公司名稱','')}|{rec.get('職位名稱','')}"
-                if key:
-                    existing[key] = {
-                        "status": rec.get("投遞狀態", "待投遞"),
-                        "note":   rec.get("備注", ""),
-                    }
+                if not key: continue
+                status = rec.get("投遞狀態", "待投遞")
+                existing[key] = {"status": status, "note": rec.get("備注", "")}
+                if status in EXCLUDED_STATUSES and key not in archive_keys:
+                    newly_excluded.append([key, status, now_str_exc])
         except: pass
+
+        # 把新封存的職缺寫進封存tab
+        if newly_excluded:
+            ws_archive.append_rows(newly_excluded)
+            for row in newly_excluded:
+                archive_keys.add(row[0])
+            print(f"  封存 {len(newly_excluded)} 筆職缺（{', '.join(r[1] for r in newly_excluded[:3])}）")
+
+        # ── 過濾掉封存名單中的職缺 ────────────────────────────────────
+        active_jobs = [j for j in jobs
+                       if f"{j['platform']}|{j['company']}|{j['title']}" not in archive_keys]
+        print(f"  封存過濾後：{len(active_jobs)}/{len(jobs)} 筆")
 
         headers = ["平台","公司名稱","職位名稱","薪資範圍","職缺連結",
                    "刊登日期","地點","適配度","評分說明","投遞狀態","備注","最後更新"]
@@ -365,7 +392,7 @@ def update_google_sheet(jobs):
 
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
         rows = []
-        for job in jobs:
+        for job in active_jobs:
             key = f"{job['platform']}|{job['company']}|{job['title']}"
             prev = existing.get(key, {})
             sc = job["score"]
@@ -375,7 +402,7 @@ def update_google_sheet(jobs):
                 job["company"],
                 job["title"],
                 job["salary"],
-                job["url"],          # 直接寫 URL，Sheets 自動變藍色連結
+                job["url"],
                 job["posted_date"],
                 job["location"],
                 sc_label,
@@ -402,7 +429,7 @@ def update_google_sheet(jobs):
         }}]})
 
         # 適配度欄顏色
-        for i, job in enumerate(jobs, 2):
+        for i, job in enumerate(active_jobs, 2):
             sc = job["score"]
             color = ({"red": 0.78, "green": 0.94, "blue": 0.80} if sc >= 85
                      else {"red": 1.0, "green": 0.92, "blue": 0.61} if sc >= 70
@@ -410,12 +437,12 @@ def update_google_sheet(jobs):
             ws.format(f"H{i}", {"backgroundColor": color, "textFormat": {"bold": True}})
 
         sheet_url = f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID}"
-        print(f"  Google Sheets 更新完成：{len(jobs)} 筆")
-        return sheet_url
+        print(f"  Google Sheets 更新完成：{len(active_jobs)} 筆")
+        return sheet_url, archive_keys
 
     except Exception as e:
         print(f"  Google Sheets 錯誤: {e}")
-        return None
+        return None, set()
 
 # ── Discord 推送 ──────────────────────────────────────────────────────────────
 def send_discord(jobs, sheet_url, run_time):
@@ -480,8 +507,11 @@ def main():
         print(f"  {i}. [{j['platform']}] {j['company']} — {j['title']} | {j['score']}分")
 
     print("\n[3/3] 更新 Google Sheets + Discord...")
-    sheet_url = update_google_sheet(unique)
-    send_discord(unique, sheet_url, run_time)
+    sheet_url, archive_keys = update_google_sheet(unique)
+    # Discord只推送未封存的職缺
+    active_unique = [j for j in unique
+                     if f"{j['platform']}|{j['company']}|{j['title']}" not in archive_keys]
+    send_discord(active_unique, sheet_url, run_time)
 
     print("\n" + "=" * 55)
     print(f"完成！共 {len(unique)} 筆職缺")
