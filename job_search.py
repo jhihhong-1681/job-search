@@ -422,11 +422,35 @@ def update_google_sheet(jobs):
                 }
             })
 
-        # 凍結首列
-        sh.batch_update({"requests": [{"updateSheetProperties": {
-            "properties": {"sheetId": ws.id, "gridProperties": {"frozenRowCount": 1}},
-            "fields": "gridProperties.frozenRowCount"
-        }}]})
+        # 凍結首列 + 投遞狀態下拉選單
+        sh.batch_update({"requests": [
+            # 凍結首列
+            {"updateSheetProperties": {
+                "properties": {"sheetId": ws.id, "gridProperties": {"frozenRowCount": 1}},
+                "fields": "gridProperties.frozenRowCount"
+            }},
+            # J欄（投遞狀態）下拉選單
+            {"setDataValidation": {
+                "range": {
+                    "sheetId": ws.id,
+                    "startRowIndex": 1, "endRowIndex": 500,
+                    "startColumnIndex": 9, "endColumnIndex": 10
+                },
+                "rule": {
+                    "condition": {
+                        "type": "ONE_OF_LIST",
+                        "values": [
+                            {"userEnteredValue": "待投遞"},
+                            {"userEnteredValue": "已投遞"},
+                            {"userEnteredValue": "不適合"},
+                            {"userEnteredValue": "不感興趣"},
+                        ]
+                    },
+                    "showCustomUi": True,
+                    "strict": False
+                }
+            }}
+        ]})
 
         # 適配度欄顏色
         for i, job in enumerate(active_jobs, 2):
