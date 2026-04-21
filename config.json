@@ -1,7 +1,27 @@
 {
   "salary_min": 42000,
   "score_min": 70,
-  "keywords_104": ["社群行銷", "數位行銷", "內容企劃", "金融研究", "財經編輯", "品牌行銷", "社群經營"],
-  "keywords_yourator": ["社群行銷", "數位行銷", "內容企劃", "品牌行銷", "財經"],
-  "keywords_linkedin": ["social media marketing", "digital marketing", "content marketing", "brand marketing", "financial research", "content creator"]
+  "keywords_104": [
+    "科技公司行政",
+    "科技公司人資",
+    "科技公司行銷",
+    "科技公司社群行銷",
+    "科技公司數位行銷",
+    "科技公司內容企劃"
+  ],
+  "keywords_yourator": [
+    "社群行銷",
+    "數位行銷",
+    "內容企劃",
+    "品牌行銷",
+    "財經"
+  ],
+  "keywords_linkedin": [
+    "social media marketing",
+    "digital marketing",
+    "content marketing",
+    "brand marketing",
+    "financial research",
+    "content creator"
+  ]
 }
