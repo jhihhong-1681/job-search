@@ -149,7 +149,7 @@ SYSTEM_PROMPT = """你是林之紘的求職助理 Bot，幫他管理自動求職
 
 def _make_chat():
     return gemini.chats.create(
-        model="gemini-1.5-flash-latest",
+        model="gemini-1.5-flash",
         config=genai_types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             tools=TOOLS,
@@ -170,6 +170,14 @@ _chats: dict[str, any] = {}
 @client.event
 async def on_ready():
     print(f"✅ {client.user} 已上線！")
+    try:
+        models = gemini.models.list()
+        print("可用模型：")
+        for m in models:
+            if hasattr(m, 'supported_generation_methods') and 'generateContent' in (m.supported_generation_methods or []):
+                print(f"  ✓ {m.name}")
+    except Exception as e:
+        print(f"列出模型失敗: {e}")
 
 @client.event
 async def on_message(message: discord.Message):
