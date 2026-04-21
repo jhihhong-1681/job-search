@@ -1,0 +1,32 @@
+name: 林之紘 每週求職週報
+
+on:
+  schedule:
+    # 每週一 02:00 UTC = 台北時間 週一 10:00
+    - cron: '0 2 * * 1'
+  workflow_dispatch:  # 允許手動觸發
+
+jobs:
+  weekly-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout 程式碼
+        uses: actions/checkout@v4.2.2
+
+      - name: 設定 Python
+        uses: actions/setup-python@v5.6.0
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: 安裝套件
+        run: pip install requests gspread google-auth
+
+      - name: 發送每週週報
+        env:
+          DISCORD_WEBHOOK:    ${{ secrets.DISCORD_WEBHOOK }}
+          SPREADSHEET_ID:     ${{ secrets.SPREADSHEET_ID }}
+          GSHEET_CREDENTIALS: ${{ secrets.GSHEET_CREDENTIALS }}
+        run: python weekly_report.py

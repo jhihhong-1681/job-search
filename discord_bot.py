@@ -8,11 +8,13 @@ import discord
 import os, json, requests, base64
 
 # ── 環境變數 ────────────────────────────────────────────────────────────────
-DISCORD_TOKEN = os.environ["DISCORD_BOT_TOKEN"]
-GROQ_API_KEY  = os.environ["GROQ_API_KEY"]
-GITHUB_TOKEN  = os.environ["GITHUB_TOKEN"]
-GITHUB_REPO   = "jhihhong-1681/job-search"
-GITHUB_BRANCH = "master"
+DISCORD_TOKEN     = os.environ["DISCORD_BOT_TOKEN"]
+GROQ_API_KEY      = os.environ["GROQ_API_KEY"]
+GITHUB_TOKEN      = os.environ["GITHUB_TOKEN"]
+GITHUB_REPO       = "jhihhong-1681/job-search"
+GITHUB_BRANCH     = "master"
+SPREADSHEET_ID    = os.environ.get("SPREADSHEET_ID", "1-jYn4cXTSuNbRrRoDmFWVCLf1rBrpp_1_ZiQRYRJZeY")
+GSHEET_CREDS_JSON = os.environ.get("GSHEET_CREDENTIALS", "")
 
 # ── Groq AI ─────────────────────────────────────────────────────────────────
 SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系統。
@@ -20,7 +22,7 @@ SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系�
 
 你必須只回傳以下格式的 JSON（不要加任何其他文字）：
 {
-  "action": "none" | "show_settings" | "update_salary" | "update_score" | "update_keywords" | "trigger_search",
+  "action": "none" | "show_settings" | "show_stats" | "update_salary" | "update_score" | "update_keywords" | "trigger_search",
   "params": {},
   "reply": "給用戶看的繁體中文回應"
 }
@@ -31,6 +33,7 @@ params 格式：
 - update_keywords: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
 - 其他 action: {}
 
+show_stats：當用戶想查看投遞進度、職缺統計、有幾個待投遞等，用此 action。
 你做不到的事（改城市、新增平台、查歷史紀錄）：action="none"，reply 說明原因。
 語氣：親切的繁體中文。"""
 
@@ -80,11 +83,58 @@ def _save_config(cfg, sha, msg):
     )
     return r.status_code in [200, 201]
 
+# ── Google Sheets 統計（#4）──────────────────────────────────────────────────
+def _read_sheet_stats() -> str:
+    if not GSHEET_CREDS_JSON or not SPREADSHEET_ID:
+        return "未設定 Google Sheets 憑證，無法讀取統計"
+    try:
+        import gspread
+        from google.oauth2.service_account import Credentials
+        creds_dict = json.loads(GSHEET_CREDS_JSON)
+        scopes = ["https://spreadsheets.google.com/feeds",
+                  "https://www.googleapis.com/auth/drive"]
+        creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+        gc = gspread.authorize(creds)
+        sh = gc.open_by_key(SPREADSHEET_ID)
+        ws = sh.worksheet("職缺清單")
+        records = ws.get_all_records()
+
+        total = len(records)
+        by_status: dict = {}
+        for rec in records:
+            s = rec.get("投遞狀態", "待投遞") or "待投遞"
+            by_status[s] = by_status.get(s, 0) + 1
+
+        try:
+            arc_count = max(0, len(sh.worksheet("封存").col_values(1)) - 1)
+        except:
+            arc_count = 0
+
+        try:
+            notified_count = max(0, len(sh.worksheet("已通知").col_values(1)) - 1)
+        except:
+            notified_count = 0
+
+        sheet_url = f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID}"
+        return json.dumps({
+            "total_active": total,
+            "by_status": by_status,
+            "archived": arc_count,
+            "total_notified_ever": notified_count,
+            "sheet_url": sheet_url,
+        }, ensure_ascii=False)
+    except Exception as e:
+        return f"讀取失敗: {str(e)[:120]}"
+
+
 # ── 執行動作 ────────────────────────────────────────────────────────────────
 def _execute(action: str, params: dict) -> str:
     if action == "show_settings":
         cfg, _ = _load_config()
         return json.dumps(cfg, ensure_ascii=False) if cfg else "讀取失敗"
+
+    elif action == "show_stats":
+        return _read_sheet_stats()
 
     elif action == "update_salary":
         amount = int(params.get("amount", 0))

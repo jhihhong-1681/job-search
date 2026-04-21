@@ -322,7 +322,7 @@ def _playwright_scrape():
 def update_google_sheet(jobs):
     if not SPREADSHEET_ID or not GSHEET_CREDS_JSON:
         print("  Google Sheets 未設定，略過")
-        return None
+        return None, set(), [], 0
 
     try:
         import gspread
@@ -379,6 +379,22 @@ def update_google_sheet(jobs):
         active_jobs = [j for j in jobs
                        if f"{j['platform']}|{j['company']}|{j['title']}" not in archive_keys]
         print(f"  封存過濾後：{len(active_jobs)}/{len(jobs)} 筆")
+
+        # ── 讀取「已通知」清單（#1 只推送新職缺）────────────────────
+        try:
+            ws_notified = sh.worksheet("已通知")
+        except gspread.exceptions.WorksheetNotFound:
+            ws_notified = sh.add_worksheet(title="已通知", rows=3000, cols=2)
+            ws_notified.update(values=[["職缺Key", "通知時間"]], range_name="A1")
+        try:
+            notified_keys = set(ws_notified.col_values(1)[1:])  # 跳過標題
+        except:
+            notified_keys = set()
+
+        # 僅計算這次新出現的職缺
+        new_jobs = [j for j in active_jobs
+                    if f"{j['platform']}|{j['company']}|{j['title']}" not in notified_keys]
+        print(f"  新職缺：{len(new_jobs)} 筆（歷史已通知 {len(notified_keys)} 筆）")
 
         headers = ["平台","公司名稱","職位名稱","薪資範圍","職缺連結",
                    "刊登日期","地點","適配度","投遞狀態","備注","最後更新"]
@@ -459,28 +475,60 @@ def update_google_sheet(jobs):
                      else {"red": 0.99, "green": 0.89, "blue": 0.84})
             ws.format(f"H{i}", {"backgroundColor": color, "textFormat": {"bold": True}})
 
+        # ── 把新職缺記錄到「已通知」(#1) ─────────────────────────────
+        if new_jobs:
+            notify_time = datetime.now().strftime("%Y-%m-%d %H:%M")
+            notify_rows = [[f"{j['platform']}|{j['company']}|{j['title']}", notify_time]
+                           for j in new_jobs]
+            ws_notified.append_rows(notify_rows)
+
+        # ── 計算「待投遞」總數（#9）──────────────────────────────────
+        pending_count = sum(
+            1 for j in active_jobs
+            if existing.get(
+                f"{j['platform']}|{j['company']}|{j['title']}", {}
+            ).get("status", "待投遞") == "待投遞"
+        )
+
         sheet_url = f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID}"
-        print(f"  Google Sheets 更新完成：{len(active_jobs)} 筆")
-        return sheet_url, archive_keys
+        print(f"  Google Sheets 更新完成：{len(active_jobs)} 筆（新增 {len(new_jobs)} 筆，待投遞 {pending_count} 筆）")
+        return sheet_url, archive_keys, new_jobs, pending_count
 
     except Exception as e:
         print(f"  Google Sheets 錯誤: {e}")
-        return None, set()
+        return None, set(), [], 0
 
 # ── Discord 推送 ──────────────────────────────────────────────────────────────
-def send_discord(jobs, sheet_url, run_time):
+def send_discord(new_jobs, sheet_url, run_time, pending_count=0):
+    """只推送 new_jobs（本次新出現的職缺），並顯示統計數字。"""
     if not DISCORD_WEBHOOK: return
 
-    top5 = [j for j in jobs if j["platform"] == "104"][:5]
-    count_104 = len([j for j in jobs if j["platform"] == "104"])
-    count_you  = len([j for j in jobs if j["platform"] == "Yourator"])
-    count_li   = len([j for j in jobs if j["platform"] == "LinkedIn"])
+    # 若無新職缺，只發簡短提醒
+    if not new_jobs:
+        lines = [
+            f"**林之紘 求職更新** {run_time}",
+            f"✅ 本次搜尋無新增職缺｜待投遞中：{pending_count} 筆",
+        ]
+        if sheet_url:
+            lines.append(f"**完整清單（Google Sheet）：** {sheet_url}")
+        try:
+            requests.post(DISCORD_WEBHOOK, json={"content": "\n".join(lines)}, timeout=10)
+        except: pass
+        return
+
+    count_104 = len([j for j in new_jobs if j["platform"] == "104"])
+    count_you  = len([j for j in new_jobs if j["platform"] == "Yourator"])
+    count_li   = len([j for j in new_jobs if j["platform"] == "LinkedIn"])
+
+    # Top 5：先104再其他，取最高分
+    top5 = sorted(new_jobs, key=lambda x: x["score"], reverse=True)[:5]
 
     lines = [
         f"**林之紘 求職更新** {run_time}",
+        f"🆕 **本次新增：{len(new_jobs)} 筆** ｜ 待投遞中：{pending_count} 筆",
         f"104：{count_104}筆 ｜ Yourator：{count_you}筆 ｜ LinkedIn：{count_li}筆",
         "",
-        "**Top 5 推薦：**",
+        "**Top 5 推薦（新職缺）：**",
     ]
     for i, j in enumerate(top5, 1):
         star = "★★★" if j["score"] >= 85 else "★★"
@@ -530,11 +578,9 @@ def main():
         print(f"  {i}. [{j['platform']}] {j['company']} — {j['title']} | {j['score']}分")
 
     print("\n[3/3] 更新 Google Sheets + Discord...")
-    sheet_url, archive_keys = update_google_sheet(unique)
-    # Discord只推送未封存的職缺
-    active_unique = [j for j in unique
-                     if f"{j['platform']}|{j['company']}|{j['title']}" not in archive_keys]
-    send_discord(active_unique, sheet_url, run_time)
+    sheet_url, archive_keys, new_jobs, pending_count = update_google_sheet(unique)
+    # 只推送本次新出現的職缺 (#1)，附上統計數字 (#9)
+    send_discord(new_jobs, sheet_url, run_time, pending_count)
 
     print("\n" + "=" * 55)
     print(f"完成！共 {len(unique)} 筆職缺")
