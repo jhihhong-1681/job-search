@@ -1,11 +1,12 @@
 """
-林之紘 Discord 求職助理 Bot v1
-- 使用 Gemini AI 理解自然語言指令
+林之紘 Discord 求職助理 Bot v2
+- 使用 Gemini AI 理解自然語言指令（google-genai 新套件）
 - 透過 GitHub API 動態修改 config.json
 - 支援多輪對話（每位用戶各自的上下文）
 """
 import discord
-import google.generativeai as genai
+from google import genai as google_genai
+from google.genai import types as genai_types
 import os, json, requests, base64
 
 # ── 環境變數 ────────────────────────────────────────────────────────────────
@@ -15,7 +16,7 @@ GITHUB_TOKEN   = os.environ["GITHUB_TOKEN"]
 GITHUB_REPO    = "jhihhong-1681/job-search"
 GITHUB_BRANCH  = "master"
 
-genai.configure(api_key=GEMINI_API_KEY)
+gemini = google_genai.Client(api_key=GEMINI_API_KEY)
 
 # ── GitHub API 工具函式 ─────────────────────────────────────────────────────
 def _gh_headers():
@@ -120,13 +121,10 @@ def trigger_search() -> dict:
     )
     return {"success": r.status_code == 204}
 
-# ── Gemini 模型設定 ─────────────────────────────────────────────────────────
+# ── Gemini 設定 ─────────────────────────────────────────────────────────────
 TOOLS = [show_settings, update_salary, update_score, update_keywords, trigger_search]
 
-model = genai.GenerativeModel(
-    model_name="gemini-1.5-flash",
-    tools=TOOLS,
-    system_instruction="""你是林之紘的求職助理 Bot，幫他管理自動求職系統。
+SYSTEM_PROMPT = """你是林之紘的求職助理 Bot，幫他管理自動求職系統。
 
 林之紘背景：
 - 政大國際貿易系 2024 畢業
@@ -147,17 +145,27 @@ model = genai.GenerativeModel(
 回應規則：
 • 全程使用繁體中文，語氣親切
 • 操作成功後清楚說明改了什麼
-• 操作失敗要說明原因和替代方案
-• 如果用戶問的是能力範圍外的事，誠實說明做不到及原因"""
-)
+• 操作失敗要說明原因和替代方案"""
+
+def _make_chat():
+    return gemini.chats.create(
+        model="gemini-2.0-flash",
+        config=genai_types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT,
+            tools=TOOLS,
+            automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(
+                disable=False
+            ),
+        )
+    )
 
 # ── Discord Bot ─────────────────────────────────────────────────────────────
 intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
 
-# 每位用戶各自的對話 session（保留上下文，支援多輪對話）
-_sessions: dict[str, any] = {}
+# 每位用戶各自的對話 session
+_chats: dict[str, any] = {}
 
 @client.event
 async def on_ready():
@@ -165,23 +173,20 @@ async def on_ready():
 
 @client.event
 async def on_message(message: discord.Message):
-    # 忽略 Bot 自己的訊息
     if message.author.bot:
         return
 
-    # 只在 DM 或被 @ 提及時回應
-    is_dm       = isinstance(message.channel, discord.DMChannel)
+    is_dm        = isinstance(message.channel, discord.DMChannel)
     is_mentioned = client.user in message.mentions
     if not is_dm and not is_mentioned:
         return
 
-    # 清除 mention 標記，取出純文字
+    # 清除 mention 標記
     text = message.content
     for u in message.mentions:
         text = text.replace(f"<@{u.id}>", "").replace(f"<@!{u.id}>", "")
     text = text.strip()
 
-    # 空訊息 → 顯示說明
     if not text:
         await message.reply(
             "嗨！我是你的求職助理 🤖\n"
@@ -198,24 +203,19 @@ async def on_message(message: discord.Message):
 
     async with message.channel.typing():
         try:
-            # 取得或建立該用戶的對話 session
-            if uid not in _sessions:
-                _sessions[uid] = model.start_chat(
-                    enable_automatic_function_calling=True
-                )
+            if uid not in _chats:
+                _chats[uid] = _make_chat()
 
-            resp  = _sessions[uid].send_message(text)
+            resp  = _chats[uid].send_message(text)
             reply = resp.text or "（無回應，請再試一次）"
 
-            # Discord 單則訊息上限 2000 字
             if len(reply) > 1990:
                 reply = reply[:1990] + "…"
 
             await message.reply(reply)
 
         except Exception as e:
-            # 發生錯誤時重置該用戶的 session
-            _sessions.pop(uid, None)
+            _chats.pop(uid, None)
             print(f"[ERROR] uid={uid} : {e}")
             await message.reply(
                 f"⚠️ 發生錯誤，對話已重置，請再說一次。\n"
