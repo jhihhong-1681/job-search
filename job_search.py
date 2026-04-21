@@ -381,10 +381,10 @@ def update_google_sheet(jobs):
         print(f"  封存過濾後：{len(active_jobs)}/{len(jobs)} 筆")
 
         headers = ["平台","公司名稱","職位名稱","薪資範圍","職缺連結",
-                   "刊登日期","地點","適配度","評分說明","投遞狀態","備注","最後更新"]
+                   "刊登日期","地點","適配度","投遞狀態","備注","最後更新"]
         ws.clear()
         ws.update(values=[headers], range_name="A1")
-        ws.format("A1:L1", {
+        ws.format("A1:K1", {
             "backgroundColor": {"red": 0.12, "green": 0.22, "blue": 0.39},
             "textFormat": {"bold": True, "foregroundColor": {"red":1,"green":1,"blue":1}},
             "horizontalAlignment": "CENTER",
@@ -406,14 +406,13 @@ def update_google_sheet(jobs):
                 job["posted_date"],
                 job["location"],
                 sc_label,
-                job["details"],
                 prev.get("status", job.get("status","待投遞")),
                 prev.get("note", ""),
                 now_str,
             ])
 
         if rows:
-            ws.update(values=rows, range_name=f"A2:L{len(rows)+1}")
+            ws.update(values=rows, range_name=f"A2:K{len(rows)+1}")
             # URL 欄設為可點擊格式
             ws.format(f"E2:E{len(rows)+1}", {
                 "textFormat": {
