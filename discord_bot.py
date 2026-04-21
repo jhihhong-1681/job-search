@@ -1,8 +1,8 @@
 """
-林之紘 Discord 求職助理 Bot v2
-- 使用 Gemini AI 理解自然語言指令（google-genai 新套件）
+林之紘 Discord 求職助理 Bot v3
+- Gemini AI 透過 JSON 模式理解指令（不使用 function calling，相容性更好）
 - 透過 GitHub API 動態修改 config.json
-- 支援多輪對話（每位用戶各自的上下文）
+- 支援多輪對話
 """
 import discord
 from google import genai as google_genai
@@ -16,37 +16,39 @@ GITHUB_TOKEN   = os.environ["GITHUB_TOKEN"]
 GITHUB_REPO    = "jhihhong-1681/job-search"
 GITHUB_BRANCH  = "master"
 
-gemini = google_genai.Client(api_key=GEMINI_API_KEY)
+# 使用 v1 API（不是 v1beta），相容更多模型
+gemini = google_genai.Client(
+    api_key=GEMINI_API_KEY,
+    http_options=genai_types.HttpOptions(api_version="v1")
+)
+
+CANDIDATE_MODELS = [
+    "gemini-1.5-flash",
+    "gemini-1.5-flash-001",
+    "gemini-2.0-flash",
+    "gemini-1.5-pro",
+]
+ACTIVE_MODEL = "gemini-1.5-flash"
 
 # ── GitHub API 工具函式 ─────────────────────────────────────────────────────
 def _gh_headers():
-    return {
-        "Authorization": f"token {GITHUB_TOKEN}",
-        "Accept": "application/vnd.github.v3+json"
-    }
+    return {"Authorization": f"token {GITHUB_TOKEN}",
+            "Accept": "application/vnd.github.v3+json"}
 
 def _gh_get(path):
-    r = requests.get(
-        f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}",
-        headers=_gh_headers(), timeout=10
-    )
+    r = requests.get(f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}",
+                     headers=_gh_headers(), timeout=10)
     if r.status_code == 200:
         data = r.json()
         return base64.b64decode(data["content"]).decode(), data["sha"]
     return None, None
 
 def _gh_put(path, content_str, sha, msg):
-    r = requests.put(
-        f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}",
-        headers=_gh_headers(),
-        json={
-            "message": msg,
-            "sha": sha,
-            "branch": GITHUB_BRANCH,
-            "content": base64.b64encode(content_str.encode()).decode()
-        },
-        timeout=10
-    )
+    r = requests.put(f"https://api.github.com/repos/{GITHUB_REPO}/contents/{path}",
+                     headers=_gh_headers(),
+                     json={"message": msg, "sha": sha, "branch": GITHUB_BRANCH,
+                           "content": base64.b64encode(content_str.encode()).decode()},
+                     timeout=10)
     return r.status_code in [200, 201]
 
 def _load_config():
@@ -56,149 +58,144 @@ def _load_config():
     return None, None
 
 def _save_config(cfg, sha, msg):
-    return _gh_put("config.json",
-                   json.dumps(cfg, ensure_ascii=False, indent=2),
-                   sha, msg)
+    return _gh_put("config.json", json.dumps(cfg, ensure_ascii=False, indent=2), sha, msg)
 
-# ── Bot 工具（Gemini 會自動呼叫這些函式）──────────────────────────────────
-def show_settings() -> dict:
-    """查看目前所有求職設定，包含薪資門檻、適配度門檻、各平台搜尋關鍵字"""
-    cfg, _ = _load_config()
-    return cfg or {"error": "無法讀取 config.json"}
+# ── 執行動作 ────────────────────────────────────────────────────────────────
+def _execute_action(action: str, params: dict) -> str:
+    """執行 Gemini 決定的動作，回傳結果描述"""
+    if action == "show_settings":
+        cfg, _ = _load_config()
+        if cfg:
+            return f"設定讀取成功：{json.dumps(cfg, ensure_ascii=False)}"
+        return "錯誤：無法讀取 config.json"
 
-def update_salary(amount: int) -> dict:
-    """修改最低月薪門檻（新台幣元）。例如要改成45000就傳 amount=45000。
-    限制：金額需在 20000 到 200000 之間"""
-    if not (20000 <= amount <= 200000):
-        return {"success": False, "reason": "金額需在 20,000 ~ 200,000 之間"}
-    cfg, sha = _load_config()
-    if not cfg:
-        return {"success": False, "reason": "讀取設定失敗"}
-    old = cfg["salary_min"]
-    cfg["salary_min"] = amount
-    ok = _save_config(cfg, sha, f"[Bot] 薪資門檻 {old} → {amount}")
-    return {"success": ok, "old_value": old, "new_value": amount}
+    elif action == "update_salary":
+        amount = int(params.get("amount", 0))
+        if not (20000 <= amount <= 200000):
+            return "錯誤：金額需在 20,000 ~ 200,000 之間"
+        cfg, sha = _load_config()
+        if not cfg: return "錯誤：讀取設定失敗"
+        old = cfg["salary_min"]
+        cfg["salary_min"] = amount
+        ok = _save_config(cfg, sha, f"[Bot] 薪資門檻 {old}→{amount}")
+        return f"{'成功' if ok else '失敗'}：薪資門檻 {old:,} → {amount:,}"
 
-def update_score(score: int) -> dict:
-    """修改最低適配度門檻（0~100分）。低於此分數的職缺會被篩掉"""
-    if not (0 <= score <= 100):
-        return {"success": False, "reason": "分數需在 0 ~ 100 之間"}
-    cfg, sha = _load_config()
-    if not cfg:
-        return {"success": False, "reason": "讀取設定失敗"}
-    old = cfg["score_min"]
-    cfg["score_min"] = score
-    ok = _save_config(cfg, sha, f"[Bot] 適配度門檻 {old} → {score}")
-    return {"success": ok, "old_value": old, "new_value": score}
+    elif action == "update_score":
+        score = int(params.get("score", 0))
+        if not (0 <= score <= 100):
+            return "錯誤：分數需在 0 ~ 100 之間"
+        cfg, sha = _load_config()
+        if not cfg: return "錯誤：讀取設定失敗"
+        old = cfg["score_min"]
+        cfg["score_min"] = score
+        ok = _save_config(cfg, sha, f"[Bot] 適配度門檻 {old}→{score}")
+        return f"{'成功' if ok else '失敗'}：適配度門檻 {old} → {score}"
 
-def update_keywords(platform: str, keywords: list[str]) -> dict:
-    """修改某平台的搜尋關鍵字列表。
-    platform 只能是 '104'、'yourator' 或 'linkedin'。
-    keywords 是新的關鍵字字串列表，會完全取代舊的列表"""
-    key_map = {
-        "104": "keywords_104",
-        "yourator": "keywords_yourator",
-        "linkedin": "keywords_linkedin"
-    }
-    if platform not in key_map:
-        return {"success": False, "reason": "platform 只能是 104、yourator、linkedin"}
-    cfg, sha = _load_config()
-    if not cfg:
-        return {"success": False, "reason": "讀取設定失敗"}
-    old = cfg[key_map[platform]]
-    cfg[key_map[platform]] = keywords
-    ok = _save_config(cfg, sha, f"[Bot] 更新 {platform} 關鍵字")
-    return {"success": ok, "old_keywords": old, "new_keywords": keywords}
+    elif action == "update_keywords":
+        platform = params.get("platform", "")
+        keywords = params.get("keywords", [])
+        key_map = {"104": "keywords_104", "yourator": "keywords_yourator", "linkedin": "keywords_linkedin"}
+        if platform not in key_map:
+            return "錯誤：platform 只能是 104、yourator、linkedin"
+        cfg, sha = _load_config()
+        if not cfg: return "錯誤：讀取設定失敗"
+        old = cfg[key_map[platform]]
+        cfg[key_map[platform]] = keywords
+        ok = _save_config(cfg, sha, f"[Bot] 更新 {platform} 關鍵字")
+        return f"{'成功' if ok else '失敗'}：{platform} 關鍵字 {old} → {keywords}"
 
-def trigger_search() -> dict:
-    """立刻觸發一次職缺搜尋，不等每三天的排程。
-    搜尋結果約 3~5 分鐘後會自動傳到 Discord"""
-    r = requests.post(
-        f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/daily-job-search.yml/dispatches",
-        headers=_gh_headers(),
-        json={"ref": GITHUB_BRANCH},
-        timeout=10
-    )
-    return {"success": r.status_code == 204}
+    elif action == "trigger_search":
+        r = requests.post(
+            f"https://api.github.com/repos/{GITHUB_REPO}/actions/workflows/daily-job-search.yml/dispatches",
+            headers=_gh_headers(), json={"ref": GITHUB_BRANCH}, timeout=10)
+        return f"{'成功觸發搜尋' if r.status_code == 204 else f'觸發失敗 ({r.status_code})'}"
 
-# ── Gemini 設定 ─────────────────────────────────────────────────────────────
-TOOLS = [show_settings, update_salary, update_score, update_keywords, trigger_search]
+    return "無需執行操作"
 
-SYSTEM_PROMPT = """你是林之紘的求職助理 Bot，幫他管理自動求職系統。
+# ── Gemini 對話 ─────────────────────────────────────────────────────────────
+SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系統。
 
-林之紘背景：
-- 政大國際貿易系 2024 畢業
-- 目標職類：金融研究、社群行銷、數位行銷、內容企劃、財經編輯、品牌行銷
-- 搜尋城市：台北市
+林之紘背景：政大國際貿易系2024畢業，目標職類是金融研究、社群行銷、數位行銷、內容企劃、財經編輯、品牌行銷。
 
-你能做到的事（要主動使用工具）：
-• 查看目前設定（薪資門檻、適配度門檻、搜尋關鍵字）
-• 修改薪資門檻、適配度門檻、各平台搜尋關鍵字
-• 立刻觸發一次職缺搜尋
+你必須用以下 JSON 格式回應（只回傳 JSON，不要加其他文字）：
+{
+  "action": "none" | "show_settings" | "update_salary" | "update_score" | "update_keywords" | "trigger_search",
+  "params": {},
+  "reply": "給用戶看的繁體中文回應"
+}
 
-你做不到的事（要清楚說明原因）：
-• 修改搜尋城市 → 目前固定台北市，需要工程師手動改程式碼
-• 新增或移除搜尋平台 → 同上，需改程式碼
-• 查看歷史搜尋紀錄 → 結果只存在 Google Sheets，Bot 無法存取
-• 修改適配度評分算法 → 需改程式碼
+params 格式：
+- update_salary: {"amount": 數字}
+- update_score: {"score": 數字}
+- update_keywords: {"platform": "104"|"yourator"|"linkedin", "keywords": ["關鍵字列表"]}
+- 其他: {}
 
-回應規則：
-• 全程使用繁體中文，語氣親切
-• 操作成功後清楚說明改了什麼
-• 操作失敗要說明原因和替代方案"""
+做不到的事（改城市、新增平台、查歷史紀錄）：action="none"，在reply說明原因。
+回應語氣：親切的繁體中文。"""
 
-CANDIDATE_MODELS = [
-    "gemini-1.5-flash",
-    "gemini-1.5-flash-001",
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-    "gemini-1.5-pro",
-]
-ACTIVE_MODEL = None
+# 每位用戶的對話歷史
+_histories: dict[str, list] = {}
 
-def _find_working_model():
-    """啟動時自動找到可用的 Gemini 模型"""
+def _ask_gemini(uid: str, user_text: str, action_result: str = "") -> tuple[str, str, dict]:
+    """回傳 (reply文字, action名稱, params)"""
     global ACTIVE_MODEL
-    for model_name in CANDIDATE_MODELS:
+
+    history = _histories.get(uid, [])
+
+    # 加入用戶訊息
+    user_content = user_text
+    if action_result:
+        user_content += f"\n[系統：上個動作結果 = {action_result}]"
+
+    new_messages = history + [
+        genai_types.Content(role="user", parts=[genai_types.Part.from_text(user_content)])
+    ]
+
+    for model in ([ACTIVE_MODEL] + [m for m in CANDIDATE_MODELS if m != ACTIVE_MODEL]):
         try:
-            test_chat = gemini.chats.create(
-                model=model_name,
+            resp = gemini.models.generate_content(
+                model=model,
+                contents=new_messages,
                 config=genai_types.GenerateContentConfig(
-                    system_instruction="test",
+                    system_instruction=SYSTEM_PROMPT,
+                    response_mime_type="application/json",
                 )
             )
-            test_chat.send_message("hi")
-            ACTIVE_MODEL = model_name
-            print(f"✅ 使用模型：{model_name}")
-            return
-        except Exception as e:
-            print(f"  ✗ {model_name}: {str(e)[:60]}")
-    print("❌ 找不到可用模型！")
+            ACTIVE_MODEL = model
 
-def _make_chat():
-    return gemini.chats.create(
-        model=ACTIVE_MODEL or "gemini-1.5-flash",
-        config=genai_types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            tools=TOOLS,
-            automatic_function_calling=genai_types.AutomaticFunctionCallingConfig(
-                disable=False
-            ),
-        )
-    )
+            data = json.loads(resp.text)
+            reply  = data.get("reply", "（無回應）")
+            action = data.get("action", "none")
+            params = data.get("params", {})
+
+            # 更新歷史
+            if uid not in _histories:
+                _histories[uid] = []
+            _histories[uid].append(
+                genai_types.Content(role="user", parts=[genai_types.Part.from_text(user_text)])
+            )
+            _histories[uid].append(
+                genai_types.Content(role="model", parts=[genai_types.Part.from_text(resp.text)])
+            )
+            # 只保留最近 20 則
+            _histories[uid] = _histories[uid][-20:]
+
+            return reply, action, params
+
+        except Exception as e:
+            print(f"[{model}] 失敗: {str(e)[:80]}")
+            continue
+
+    return "⚠️ 所有 AI 模型都無法使用，請稍後再試。", "none", {}
 
 # ── Discord Bot ─────────────────────────────────────────────────────────────
 intents = discord.Intents.default()
 intents.message_content = True
 client = discord.Client(intents=intents)
 
-# 每位用戶各自的對話 session
-_chats: dict[str, any] = {}
-
 @client.event
 async def on_ready():
-    _find_working_model()
-    print(f"✅ {client.user} 已上線！")
+    print(f"✅ {client.user} 已上線！使用模型：{ACTIVE_MODEL}")
 
 @client.event
 async def on_message(message: discord.Message):
@@ -210,7 +207,6 @@ async def on_message(message: discord.Message):
     if not is_dm and not is_mentioned:
         return
 
-    # 清除 mention 標記
     text = message.content
     for u in message.mentions:
         text = text.replace(f"<@{u.id}>", "").replace(f"<@!{u.id}>", "")
@@ -222,7 +218,7 @@ async def on_message(message: discord.Message):
             "你可以跟我說：\n"
             "• `查看目前設定`\n"
             "• `把薪資門檻改成 50000`\n"
-            "• `幫 104 加入『財務分析』關鍵字`\n"
+            "• `幫 104 加入財務分析關鍵字`\n"
             "• `立刻搜尋職缺`\n"
             "• `把適配度門檻降低到 60`"
         )
@@ -232,11 +228,15 @@ async def on_message(message: discord.Message):
 
     async with message.channel.typing():
         try:
-            if uid not in _chats:
-                _chats[uid] = _make_chat()
+            reply, action, params = _ask_gemini(uid, text)
 
-            resp  = _chats[uid].send_message(text)
-            reply = resp.text or "（無回應，請再試一次）"
+            # 執行動作
+            if action != "none":
+                result = _execute_action(action, params)
+                print(f"[動作] {action} → {result}")
+                # 把執行結果告訴 Gemini，讓它產生最終回應
+                final_reply, _, _ = _ask_gemini(uid, f"動作執行完成，結果：{result}，請用中文告訴用戶結果。")
+                reply = final_reply
 
             if len(reply) > 1990:
                 reply = reply[:1990] + "…"
@@ -244,11 +244,8 @@ async def on_message(message: discord.Message):
             await message.reply(reply)
 
         except Exception as e:
-            _chats.pop(uid, None)
-            print(f"[ERROR] uid={uid} : {e}")
-            await message.reply(
-                f"⚠️ 發生錯誤，對話已重置，請再說一次。\n"
-                f"```{str(e)[:200]}```"
-            )
+            _histories.pop(uid, None)
+            print(f"[ERROR] {e}")
+            await message.reply(f"⚠️ 發生錯誤，對話已重置。\n```{str(e)[:200]}```")
 
 client.run(DISCORD_TOKEN)
