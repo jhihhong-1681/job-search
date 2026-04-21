@@ -147,9 +147,37 @@ SYSTEM_PROMPT = """你是林之紘的求職助理 Bot，幫他管理自動求職
 • 操作成功後清楚說明改了什麼
 • 操作失敗要說明原因和替代方案"""
 
+CANDIDATE_MODELS = [
+    "gemini-1.5-flash",
+    "gemini-1.5-flash-001",
+    "gemini-2.0-flash",
+    "gemini-2.0-flash-lite",
+    "gemini-1.5-pro",
+]
+ACTIVE_MODEL = None
+
+def _find_working_model():
+    """啟動時自動找到可用的 Gemini 模型"""
+    global ACTIVE_MODEL
+    for model_name in CANDIDATE_MODELS:
+        try:
+            test_chat = gemini.chats.create(
+                model=model_name,
+                config=genai_types.GenerateContentConfig(
+                    system_instruction="test",
+                )
+            )
+            test_chat.send_message("hi")
+            ACTIVE_MODEL = model_name
+            print(f"✅ 使用模型：{model_name}")
+            return
+        except Exception as e:
+            print(f"  ✗ {model_name}: {str(e)[:60]}")
+    print("❌ 找不到可用模型！")
+
 def _make_chat():
     return gemini.chats.create(
-        model="gemini-1.5-flash",
+        model=ACTIVE_MODEL or "gemini-1.5-flash",
         config=genai_types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             tools=TOOLS,
@@ -169,15 +197,8 @@ _chats: dict[str, any] = {}
 
 @client.event
 async def on_ready():
+    _find_working_model()
     print(f"✅ {client.user} 已上線！")
-    try:
-        models = gemini.models.list()
-        print("可用模型：")
-        for m in models:
-            if hasattr(m, 'supported_generation_methods') and 'generateContent' in (m.supported_generation_methods or []):
-                print(f"  ✓ {m.name}")
-    except Exception as e:
-        print(f"列出模型失敗: {e}")
 
 @client.event
 async def on_message(message: discord.Message):
