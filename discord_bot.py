@@ -149,7 +149,7 @@ SYSTEM_PROMPT = """你是林之紘的求職助理 Bot，幫他管理自動求職
 
 def _make_chat():
     return gemini.chats.create(
-        model="gemini-2.0-flash",
+        model="gemini-1.5-flash-latest",
         config=genai_types.GenerateContentConfig(
             system_instruction=SYSTEM_PROMPT,
             tools=TOOLS,
