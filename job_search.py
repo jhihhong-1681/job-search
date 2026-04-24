@@ -114,9 +114,9 @@ def search_104():
             job_list = raw.get("data", [])
             if isinstance(job_list, dict):
                 job_list = job_list.get("list", [])
-            print(f"  104 [{kw}] {len(job_list)} 筆")
+            print(f"  104 [{kw}] 第1頁 {len(job_list)} 筆")
 
-            for job in job_list[:10]:
+            for job in job_list[:25]:
                 sal_low  = int(job.get("salaryLow",  0) or 0)
                 sal_high = int(job.get("salaryHigh", 0) or 0)
                 if 0 < sal_low < SALARY_MIN: continue
@@ -154,6 +154,62 @@ def search_104():
                         "details":  detail,
                         "status":   "待投遞",
                     })
+            # 第2頁
+            try:
+                resp2 = requests.get(
+                    "https://www.104.com.tw/jobs/search/api/jobs",
+                    headers=HEADERS_104,
+                    params={"keyword": kw, "area": "6001001000", "order": "1",
+                            "asc": "0", "page": "2", "mode": "s", "jobsource": "2018indexpoc"},
+                    timeout=12,
+                )
+                if resp2.status_code == 200:
+                    raw2 = resp2.json()
+                    job_list2 = raw2.get("data", [])
+                    if isinstance(job_list2, dict):
+                        job_list2 = job_list2.get("list", [])
+                    print(f"  104 [{kw}] 第2頁 {len(job_list2)} 筆")
+                    for job in job_list2[:25]:
+                        sal_low  = int(job.get("salaryLow",  0) or 0)
+                        sal_high = int(job.get("salaryHigh", 0) or 0)
+                        if 0 < sal_low < SALARY_MIN: continue
+
+                        sal_str = (f"月薪 {sal_low:,}~{sal_high:,}" if sal_low and sal_high
+                                   else f"月薪 {sal_low:,} 起" if sal_low else "面議")
+
+                        link_raw = job.get("link", {})
+                        if isinstance(link_raw, str):
+                            try: link_raw = ast.literal_eval(link_raw)
+                            except: link_raw = {}
+                        job_url = link_raw.get("job", "") if isinstance(link_raw, dict) else ""
+                        if not job_url:
+                            job_url = f"https://www.104.com.tw/job/{job.get('jobNo','')}"
+
+                        appear = str(job.get("appearDate", ""))
+                        posted = f"{appear[:4]}-{appear[4:6]}-{appear[6:8]}" if len(appear)==8 \
+                                 else datetime.now().strftime("%Y-%m-%d")
+
+                        title = job.get("jobName", "")
+                        desc  = job.get("description", "") or job.get("descSnippet", "") or ""
+                        score, detail = calc_score(title, desc, sal_low or SALARY_MIN)
+
+                        if score >= SCORE_MIN:
+                            jobs.append({
+                                "platform": "104",
+                                "company":  job.get("custName", ""),
+                                "title":    title,
+                                "salary":   sal_str,
+                                "salary_min": sal_low,
+                                "url":      job_url,
+                                "posted_date": posted,
+                                "location": job.get("jobAddrNoDesc", "台北市"),
+                                "score":    score,
+                                "details":  detail,
+                                "status":   "待投遞",
+                            })
+            except Exception as e2:
+                print(f"  104 [{kw}] 第2頁錯誤: {e2}")
+
             time.sleep(1.5)
         except Exception as e:
             print(f"  104 [{kw}] 錯誤: {e}")
@@ -256,7 +312,7 @@ def _playwright_scrape():
                 page.wait_for_timeout(2000)
 
                 links = page.query_selector_all('a[href*="/companies/"][href*="/jobs/"]')
-                for link in links[:12]:
+                for link in links[:30]:
                     href = link.get_attribute("href") or ""
                     if not href or href in seen_you: continue
                     seen_you.add(href)

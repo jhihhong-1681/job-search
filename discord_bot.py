@@ -22,20 +22,35 @@ SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系�
 
 你必須只回傳以下格式的 JSON（不要加任何其他文字）：
 {
-  "action": "none" | "show_settings" | "show_stats" | "update_salary" | "update_score" | "update_keywords" | "trigger_search",
+  "action": "...",
   "params": {},
-  "reply": "給用戶看的繁體中文回應"
+  "reply": "給用戶看的繁體中文回應（動作執行前的說明）"
 }
 
-params 格式：
-- update_salary: {"amount": 數字}
-- update_score: {"score": 數字}
-- update_keywords: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
-- 其他 action: {}
+可用 action 及 params：
 
-show_stats：當用戶想查看投遞進度、職缺統計、有幾個待投遞等，用此 action。
-你做不到的事（改城市、新增平台、查歷史紀錄）：action="none"，reply 說明原因。
-語氣：親切的繁體中文。"""
+1. "none" — 純聊天或做不到的事，params: {}
+2. "show_settings" — 顯示目前設定（薪資門檻、關鍵字等），params: {}
+3. "show_stats" — 顯示職缺統計（投遞進度、待投遞數量），params: {}
+4. "update_salary" — 修改薪資門檻，params: {"amount": 數字}
+5. "update_score" — 修改適配度門檻，params: {"score": 數字}
+6. "update_keywords" — 完全取代某平台關鍵字，params: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
+7. "add_keyword" — 新增一個或多個關鍵字到某平台（不影響其他關鍵字），params: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
+8. "remove_keyword" — 從某平台移除指定關鍵字，params: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
+9. "trigger_search" — 立刻觸發搜尋，params: {}
+
+判斷規則：
+- 「加入/新增/追加 XX 關鍵字」→ add_keyword
+- 「移除/刪除/取消 XX 關鍵字」→ remove_keyword
+- 「把關鍵字改成/換成/設定為 [列表]」→ update_keywords
+- 「把薪資/薪水改成/調成/設成 XXXXX」→ update_salary
+- 「把適配度/分數門檻改成/降到/調到 XX」→ update_score
+- 「查看/顯示設定/目前設定/關鍵字」→ show_settings
+- 「統計/投遞進度/有幾個職缺/待投遞」→ show_stats
+- 「立刻搜尋/馬上執行/觸發搜尋/更新職缺」→ trigger_search
+
+做不到的事（改城市、新增平台、查看歷史紀錄）：action="none"，reply 說明原因。
+語氣：親切的繁體中文，回覆簡潔。"""
 
 def _groq(messages: list) -> dict:
     """呼叫 Groq API，回傳解析後的 JSON dict"""
@@ -165,8 +180,38 @@ def _execute(action: str, params: dict) -> str:
         cfg, sha = _load_config()
         if not cfg: return "讀取設定失敗"
         old = cfg[key_map[platform]]; cfg[key_map[platform]] = keywords
-        ok = _save_config(cfg, sha, f"[Bot] {platform} 關鍵字")
-        return f"{'成功' if ok else '失敗'}：{old} → {keywords}"
+        ok = _save_config(cfg, sha, f"[Bot] {platform} 關鍵字全替換")
+        return f"{'成功' if ok else '失敗'}：完整關鍵字已更新為 {keywords}"
+
+    elif action == "add_keyword":
+        platform = params.get("platform", "")
+        new_kws = params.get("keywords", [])
+        key_map = {"104": "keywords_104", "yourator": "keywords_yourator",
+                   "linkedin": "keywords_linkedin"}
+        if platform not in key_map: return "platform 只能是 104、yourator、linkedin"
+        cfg, sha = _load_config()
+        if not cfg: return "讀取設定失敗"
+        existing = cfg[key_map[platform]]
+        added = [k for k in new_kws if k not in existing]
+        if not added: return f"這些關鍵字在 {platform} 已經存在了：{new_kws}"
+        cfg[key_map[platform]] = existing + added
+        ok = _save_config(cfg, sha, f"[Bot] {platform} 新增關鍵字 {added}")
+        return f"{'成功' if ok else '失敗'}：{platform} 新增 {added}，目前共 {len(cfg[key_map[platform]])} 個關鍵字"
+
+    elif action == "remove_keyword":
+        platform = params.get("platform", "")
+        rm_kws = params.get("keywords", [])
+        key_map = {"104": "keywords_104", "yourator": "keywords_yourator",
+                   "linkedin": "keywords_linkedin"}
+        if platform not in key_map: return "platform 只能是 104、yourator、linkedin"
+        cfg, sha = _load_config()
+        if not cfg: return "讀取設定失敗"
+        existing = cfg[key_map[platform]]
+        removed = [k for k in rm_kws if k in existing]
+        if not removed: return f"找不到這些關鍵字：{rm_kws}"
+        cfg[key_map[platform]] = [k for k in existing if k not in rm_kws]
+        ok = _save_config(cfg, sha, f"[Bot] {platform} 移除關鍵字 {removed}")
+        return f"{'成功' if ok else '失敗'}：{platform} 移除 {removed}，剩餘 {len(cfg[key_map[platform]])} 個關鍵字"
 
     elif action == "trigger_search":
         r = requests.post(
@@ -202,11 +247,12 @@ async def on_message(message: discord.Message):
 
     if not text:
         await message.reply(
-            "嗨！我是你的求職助理 🤖\n"
+            "嗨！我是你的求職助理\n"
             "你可以跟我說：\n"
-            "• `查看目前設定`\n"
+            "• `查看目前設定` / `查看職缺統計`\n"
             "• `把薪資門檻改成 50000`\n"
-            "• `幫 104 加入財務分析關鍵字`\n"
+            "• `幫 104 加入「財務分析」關鍵字`\n"
+            "• `把 yourator 的「財經」關鍵字移除`\n"
             "• `把適配度門檻降低到 60`\n"
             "• `立刻搜尋職缺`"
         )
