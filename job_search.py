@@ -44,6 +44,34 @@ KEYWORDS_LI  = _cfg.get("keywords_linkedin", [
     "brand marketing", "financial research", "content creator",
 ])
 
+# ── 工作年資篩選設定 ─────────────────────────────────────────────────────────
+# 104 period 值：0=不拘, 1=不拘(另一形式), 2=1年以下, 3=1~3年, 4=3~5年, 5=5~10年, 6=10年以上
+EXP_PERIODS_104   = set(_cfg.get("exp_periods_104", [0, 1, 2, 3]))
+EXP_KW_ALLOW      = [k.lower() for k in _cfg.get("exp_keywords_allow", [
+    "無經驗", "不拘", "不限", "應屆", "1年以下", "一年以下",
+    "1~3年", "1-3年", "一至三年", "三年以下", "3年以下",
+])]
+EXP_KW_DENY       = [k.lower() for k in _cfg.get("exp_keywords_deny", [
+    "3年以上", "三年以上", "5年以上", "五年以上", "10年", "十年",
+    "資深", "senior", "manager", "lead", "director", "head of",
+])]
+
+def _check_exp_text(title: str, desc: str) -> bool:
+    """
+    對 Yourator / LinkedIn 文字做年資判斷。
+    回傳 True = 符合（可以應徵），False = 排除。
+    優先順序：deny > allow > 預設通過。
+    """
+    text = (title + " " + desc).lower()
+    # 有明確排除詞 → 過濾掉
+    if any(k in text for k in EXP_KW_DENY):
+        return False
+    # 有明確允許詞 → 保留（不需再判斷）
+    if any(k in text for k in EXP_KW_ALLOW):
+        return True
+    # 沒有任何年資關鍵字 → 預設保留（無資訊不過濾）
+    return True
+
 PROFILE = {
     "finance_kw": ["金融","證券","期貨","投資","理財","銀行","保險","基金","財經","finance"],
     "content_kw": ["社群","行銷","媒體","內容","企劃","編輯","youtube","電子報","品牌","數位","marketing","content"],
@@ -117,6 +145,11 @@ def search_104():
             print(f"  104 [{kw}] 第1頁 {len(job_list)} 筆")
 
             for job in job_list[:25]:
+                # ── 工作年資篩選（104 period 欄位）──────────────────────
+                period = int(job.get("period", 0) or 0)
+                if period not in EXP_PERIODS_104:
+                    continue
+
                 sal_low  = int(job.get("salaryLow",  0) or 0)
                 sal_high = int(job.get("salaryHigh", 0) or 0)
                 if 0 < sal_low < SALARY_MIN: continue
@@ -170,6 +203,11 @@ def search_104():
                         job_list2 = job_list2.get("list", [])
                     print(f"  104 [{kw}] 第2頁 {len(job_list2)} 筆")
                     for job in job_list2[:25]:
+                        # ── 工作年資篩選 ──────────────────────────────
+                        period = int(job.get("period", 0) or 0)
+                        if period not in EXP_PERIODS_104:
+                            continue
+
                         sal_low  = int(job.get("salaryLow",  0) or 0)
                         sal_high = int(job.get("salaryHigh", 0) or 0)
                         if 0 < sal_low < SALARY_MIN: continue
@@ -260,7 +298,7 @@ def search_linkedin():
                 if not title or len(title) < 3: continue
 
                 score, detail = calc_score(title, kw, SALARY_MIN)
-                if score >= SCORE_MIN:
+                if score >= SCORE_MIN and _check_exp_text(title, kw):
                     jobs.append({
                         "platform":    "LinkedIn",
                         "company":     company or "（見連結）",
@@ -352,7 +390,7 @@ def _playwright_scrape():
                         sal_min = SALARY_MIN
 
                     score, detail = calc_score(title, kw, sal_min)
-                    if score >= SCORE_MIN:
+                    if score >= SCORE_MIN and _check_exp_text(title, kw):
                         yourator_jobs.append({
                             "platform":    "Yourator",
                             "company":     company or "（見連結）",

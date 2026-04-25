@@ -38,6 +38,7 @@ SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系�
 7. "add_keyword" — 新增一個或多個關鍵字到某平台（不影響其他關鍵字），params: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
 8. "remove_keyword" — 從某平台移除指定關鍵字，params: {"platform": "104"|"yourator"|"linkedin", "keywords": ["字串"]}
 9. "trigger_search" — 立刻觸發搜尋，params: {}
+10. "update_exp" — 修改年資篩選，params: {"periods": [0,1,2,3] 的子集合}（0=不拘,1=不拘,2=1年以下,3=1~3年,4=3~5年,5=5~10年,6=10年以上）
 
 判斷規則：
 - 「加入/新增/追加 XX 關鍵字」→ add_keyword
@@ -48,6 +49,7 @@ SYSTEM_PROMPT = """你是林之紘的求職助理，管理他的自動求職系�
 - 「查看/顯示設定/目前設定/關鍵字」→ show_settings
 - 「統計/投遞進度/有幾個職缺/待投遞」→ show_stats
 - 「立刻搜尋/馬上執行/觸發搜尋/更新職缺」→ trigger_search
+- 「只要無經驗/不拘/1年以下/3年以下/3年以上的職缺/修改年資條件」→ update_exp，根據需求選對應的 periods 數字組合
 
 做不到的事（改城市、新增平台、查看歷史紀錄）：action="none"，reply 說明原因。
 語氣：親切的繁體中文，回覆簡潔。"""
@@ -212,6 +214,21 @@ def _execute(action: str, params: dict) -> str:
         cfg[key_map[platform]] = [k for k in existing if k not in rm_kws]
         ok = _save_config(cfg, sha, f"[Bot] {platform} 移除關鍵字 {removed}")
         return f"{'成功' if ok else '失敗'}：{platform} 移除 {removed}，剩餘 {len(cfg[key_map[platform]])} 個關鍵字"
+
+    elif action == "update_exp":
+        periods = params.get("periods", [0, 1, 2, 3])
+        if not isinstance(periods, list) or not all(isinstance(p, int) for p in periods):
+            return "periods 需為整數列表，例如 [0,1,2,3]"
+        valid = {0,1,2,3,4,5,6}
+        periods = [p for p in periods if p in valid]
+        cfg, sha = _load_config()
+        if not cfg: return "讀取設定失敗"
+        old = cfg.get("exp_periods_104", [0,1,2,3])
+        cfg["exp_periods_104"] = periods
+        period_label = {0:"不拘",1:"不拘",2:"1年以下",3:"1~3年",4:"3~5年",5:"5~10年",6:"10年以上"}
+        labels = [period_label.get(p, str(p)) for p in periods]
+        ok = _save_config(cfg, sha, f"[Bot] 年資篩選 → {labels}")
+        return f"{'成功' if ok else '失敗'}：年資篩選已更新為 {labels}"
 
     elif action == "trigger_search":
         r = requests.post(

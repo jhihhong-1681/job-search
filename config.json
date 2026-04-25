@@ -1,6 +1,9 @@
 {
   "salary_min": 42000,
   "score_min": 70,
+  "exp_periods_104": [0, 1, 2, 3],
+  "exp_keywords_allow": ["無經驗", "不拘", "不限", "應屆", "1年以下", "一年以下", "1~3年", "1-3年", "一至三年", "三年以下", "3年以下"],
+  "exp_keywords_deny": ["3年以上", "三年以上", "5年以上", "五年以上", "10年", "十年", "資深", "senior", "manager", "lead", "director", "head of"],
   "keywords_104": [
     "社群行銷",
     "數位行銷",
