@@ -92,8 +92,10 @@ def calc_score(title, desc, salary_min):
 
     edu = 15; total += edu; parts.append(f"學歷{edu}/15")
 
-    lic = 20 if any(k in text for k in PROFILE["finance_kw"]) else \
-          12 if any(k in text for k in PROFILE["content_kw"]) else 5
+    has_finance = any(k in text for k in PROFILE["finance_kw"])
+    has_content = any(k in text for k in PROFILE["content_kw"])
+    # 純行銷（無財經關聯）降分；財經相關行銷維持正常
+    lic = 20 if has_finance else 7 if has_content else 5
     total += lic; parts.append(f"證照{lic}/20")
 
     c = sum(1 for k in ["媒體","編輯","社群","行銷","youtube","內容","企劃",
@@ -105,8 +107,7 @@ def calc_score(title, desc, salary_min):
     skill = min(sum(1 for k in PROFILE["skill_kw"] if k in text) * 3, 20)
     total += skill; parts.append(f"技能{skill}/20")
 
-    ind = 10 if any(k in text for k in PROFILE["finance_kw"]) else \
-           7 if any(k in text for k in PROFILE["content_kw"]) else 3
+    ind = 10 if has_finance else 4 if has_content else 3
     total += ind; parts.append(f"產業{ind}/10")
 
     sal = 10 if salary_min >= SALARY_MIN else 5 if salary_min >= 35000 else 0

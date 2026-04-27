@@ -1,37 +1,10 @@
 {
-  "salary_min": 42000,
+  "salary_min": 45000,
   "score_min": 70,
   "exp_periods_104": [0, 1, 2, 3],
   "exp_keywords_allow": ["無經驗", "不拘", "不限", "應屆", "1年以下", "一年以下", "1~3年", "1-3年", "一至三年", "三年以下", "3年以下"],
   "exp_keywords_deny": ["3年以上", "三年以上", "5年以上", "五年以上", "10年", "十年", "資深", "senior", "manager", "lead", "director", "head of"],
-  "keywords_104": [
-    "社群行銷",
-    "數位行銷",
-    "內容企劃",
-    "金融研究",
-    "財經編輯",
-    "品牌行銷",
-    "社群經營",
-    "科技公司行政",
-    "科技公司人資",
-    "科技公司行銷",
-    "科技公司社群行銷",
-    "科技公司數位行銷",
-    "科技公司內容企劃"
-  ],
-  "keywords_yourator": [
-    "社群行銷",
-    "數位行銷",
-    "內容企劃",
-    "品牌行銷",
-    "財經"
-  ],
-  "keywords_linkedin": [
-    "social media marketing",
-    "digital marketing",
-    "content marketing",
-    "brand marketing",
-    "financial research",
-    "content creator"
-  ]
+  "keywords_104": ["金融研究", "財經編輯", "美股", "財經內容", "財經行銷", "投資研究", "財經社群", "內容企劃"],
+  "keywords_yourator": ["金融研究", "財經", "美股", "財經行銷", "內容企劃"],
+  "keywords_linkedin": ["financial research", "financial content editor", "financial editor", "US stocks", "investment research", "financial content creator", "financial marketing"]
 }
