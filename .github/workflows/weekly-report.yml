@@ -1,9 +1,7 @@
 name: 林之紘 每週求職週報
 
 on:
-  schedule:
-    # 每週一 02:00 UTC = 台北時間 週一 10:00
-    - cron: '0 2 * * 1'
+  # 2026-12-09 停用 Discord 週報排程，只保留手動觸發
   workflow_dispatch:  # 允許手動觸發
 
 jobs:

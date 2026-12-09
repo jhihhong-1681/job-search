@@ -12,8 +12,8 @@ from datetime import datetime
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 # ── 設定區 ────────────────────────────────────────────────────────────────────
-DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK",
-    "https://discord.com/api/webhooks/1494594412834062380/vkmFB6S0LV5qVBnUa-l9BP2iRDIjkpVejd12mWaqYJKiIrmJokbY5nlpZkC4hHKTjBF-")
+# Discord 通知已停用（2026-12-09）：沒有設定 DISCORD_WEBHOOK 環境變數就不推送
+DISCORD_WEBHOOK = os.environ.get("DISCORD_WEBHOOK", "")
 SPREADSHEET_ID  = os.environ.get("SPREADSHEET_ID", "1-jYn4cXTSuNbRrRoDmFWVCLf1rBrpp_1_ZiQRYRJZeY")
 
 _LOCAL_CREDS = r"C:\Users\abc\Desktop\Claude Code\job-research-493607-55307546c4d3.json"
@@ -132,7 +132,7 @@ def search_104():
             resp = requests.get(
                 "https://www.104.com.tw/jobs/search/api/jobs",
                 headers=HEADERS_104,
-                params={"keyword": kw, "area": "6001001000", "order": "1",
+                params={"keyword": kw, "area": "6001001000,6001002000", "order": "1",
                         "asc": "0", "page": "1", "mode": "s", "jobsource": "2018indexpoc"},
                 timeout=12,
             )
@@ -193,7 +193,7 @@ def search_104():
                 resp2 = requests.get(
                     "https://www.104.com.tw/jobs/search/api/jobs",
                     headers=HEADERS_104,
-                    params={"keyword": kw, "area": "6001001000", "order": "1",
+                    params={"keyword": kw, "area": "6001001000,6001002000", "order": "1",
                             "asc": "0", "page": "2", "mode": "s", "jobsource": "2018indexpoc"},
                     timeout=12,
                 )

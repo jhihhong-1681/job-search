@@ -29,7 +29,6 @@ jobs:
 
       - name: 執行求職搜尋
         env:
-          DISCORD_WEBHOOK:    ${{ secrets.DISCORD_WEBHOOK }}
           SPREADSHEET_ID:     ${{ secrets.SPREADSHEET_ID }}
           GSHEET_CREDENTIALS: ${{ secrets.GSHEET_CREDENTIALS }}
         run: python job_search.py
